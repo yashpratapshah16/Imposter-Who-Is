@@ -41,6 +41,7 @@ export default defineSchema({
       v.literal("connected"),
       v.literal("disconnected"),
     ),
+    disconnectedAt: v.optional(v.number()),
     joinedAt: v.number(),
   })
     .index("by_roomId", ["roomId"])

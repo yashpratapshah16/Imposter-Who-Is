@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect } from "react";
+import { useMutation } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 
 interface UseLeaveOnTabCloseOptions {
   roomId?: string;
@@ -9,15 +12,27 @@ interface UseLeaveOnTabCloseOptions {
 }
 
 /**
- * Prompts the user with the browser's native leave confirmation when closing/reloading
- * the tab, and sends a reliable keepalive beacon to /api/rooms/leave on pagehide.
- * Does NOT fire on Next.js client-side route transitions (e.g. lobby -> game).
+ * - Warns the user before closing/refreshing the tab (`beforeunload`).
+ * - Sends a beacon on `pagehide` to mark the player disconnected with an 8s grace period.
+ * - Immediately calls `reconnectPlayer` on mount/return so page refreshes keep the player
+ *   in the room, while actual tab closes remove them after the grace period.
  */
 export function useLeaveOnTabClose({
   roomId,
   sessionToken,
   enabled,
 }: UseLeaveOnTabCloseOptions) {
+  const reconnectPlayer = useMutation(api.rooms.reconnectPlayer);
+
+  // Cancel any pending disconnect-leave if the page was refreshed
+  useEffect(() => {
+    if (!enabled || !roomId || !sessionToken) return;
+    reconnectPlayer({
+      roomId: roomId as Id<"rooms">,
+      sessionToken,
+    }).catch(() => {});
+  }, [enabled, roomId, sessionToken, reconnectPlayer]);
+
   useEffect(() => {
     if (!enabled || !roomId || !sessionToken) return;
 

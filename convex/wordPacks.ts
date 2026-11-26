@@ -181,6 +181,26 @@ export const listUploadedPacks = query({
 });
 
 /**
+ * List admin-uploaded word packs with entries for client-side offline play.
+ */
+export const listUploadedPacksWithEntries = query({
+  args: {},
+  handler: async (ctx) => {
+    const packs = await ctx.db.query("uploadedWordPacks").collect();
+    return packs
+      .map((p) => ({
+        _id: p._id,
+        slug: p.slug,
+        name: p.name,
+        description: p.description ?? "",
+        entries: p.entries,
+        updatedAt: p.updatedAt,
+      }))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  },
+});
+
+/**
  * Bulk upsert an admin-uploaded word pack (called from password-protected /api/admin/word-packs).
  */
 export const bulkUpsertPack = mutation({

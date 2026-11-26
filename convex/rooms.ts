@@ -1,6 +1,7 @@
-import { mutation, query } from "./_generated/server";
+import { internalMutation, mutation, query } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import { v } from "convex/values";
+import { internal } from "./_generated/api";
 import { ensureSession, requireSession } from "./guests";
 import type { Doc, Id } from "./_generated/dataModel";
 
@@ -498,12 +499,110 @@ async function deletePlayerData(
   await ctx.db.delete(playerId);
 }
 
+const DISCONNECT_GRACE_MS = 8000;
+
 /**
- * Leave a room:
- * - Deletes all data related to the leaving player.
- * - If no players remain, deletes the room and all related data.
- * - If host leaves, transfers host to another player.
- * - If mid-game and fewer than 3 players remain (or no imposter remains), stops the round with no score changes.
+ * Shared cleanup when a player permanently leaves or times out after closing their tab.
+ */
+async function removePlayerAndCleanup(
+  ctx: MutationCtx,
+  room: Doc<"rooms">,
+  player: Doc<"players">,
+): Promise<{ left: boolean; roomDeleted: boolean }> {
+  const now = Date.now();
+
+  await deletePlayerData(ctx, room._id, player._id);
+
+  const remaining = await ctx.db
+    .query("players")
+    .withIndex("by_roomId", (q) => q.eq("roomId", room._id))
+    .collect();
+
+  if (remaining.length === 0) {
+    await deleteRoomCompletely(ctx, room._id);
+    return { left: true, roomDeleted: true };
+  }
+
+  if (player.isHost) {
+    const nextHost = remaining.slice().sort((a, b) => a.joinedAt - b.joinedAt)[0];
+    await ctx.db.patch(nextHost._id, { isHost: true, isReady: true });
+    await ctx.db.patch(room._id, {
+      hostPlayerId: nextHost._id,
+      lastActiveAt: now,
+    });
+  } else {
+    await ctx.db.patch(room._id, { lastActiveAt: now });
+  }
+
+  if (room.status === "in-game" && room.currentRoundId) {
+    const round = await ctx.db.get(room.currentRoundId);
+    if (round && round.phase !== "results") {
+      const remainingImposters = round.imposterIds.filter(
+        (id) => id !== player._id,
+      );
+
+      if (remaining.length < 3 || remainingImposters.length === 0) {
+        await deleteRoundData(ctx, round._id);
+        await ctx.db.patch(room._id, {
+          status: "lobby",
+          currentRoundId: undefined,
+          lastActiveAt: now,
+        });
+        await ctx.db.insert("chatMessages", {
+          roomId: room._id,
+          senderName: "Game",
+          message: `${player.nickname} left the game. Round stopped — scores unchanged.`,
+          isSystem: true,
+          createdAt: now,
+        });
+      } else {
+        const leavingTurnIdx = round.turnOrder.indexOf(player._id);
+        const newTurnOrder = round.turnOrder.filter((id) => id !== player._id);
+        let newTurnIndex = round.currentTurnIndex;
+        if (leavingTurnIdx !== -1 && leavingTurnIdx < round.currentTurnIndex) {
+          newTurnIndex = Math.max(0, newTurnIndex - 1);
+        }
+        newTurnIndex = Math.min(newTurnIndex, newTurnOrder.length);
+
+        const newTiedPlayerIds = round.tiedPlayerIds?.filter(
+          (id) => id !== player._id,
+        );
+
+        await ctx.db.patch(round._id, {
+          turnOrder: newTurnOrder,
+          currentTurnIndex: newTurnIndex,
+          imposterIds: remainingImposters,
+          tiedPlayerIds: newTiedPlayerIds,
+        });
+
+        if (round.phase === "role-reveal") {
+          const remainingRoles = await ctx.db
+            .query("privateRoles")
+            .withIndex("by_roundId_and_playerId", (q) => q.eq("roundId", round._id))
+            .collect();
+          if (remainingRoles.length > 0 && remainingRoles.every((r) => r.hasRevealed)) {
+            await ctx.db.patch(round._id, {
+              phase: "clue-round",
+              phaseStartedAt: now,
+            });
+          }
+        } else if (round.phase === "clue-round") {
+          if (newTurnIndex >= newTurnOrder.length) {
+            await ctx.db.patch(round._id, {
+              phase: "discussion",
+              phaseStartedAt: now,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return { left: true, roomDeleted: false };
+}
+
+/**
+ * Explicitly leave a room immediately (Leave button).
  */
 export const leaveRoom = mutation({
   args: {
@@ -524,103 +623,103 @@ export const leaveRoom = mutation({
     const room = await ctx.db.get(args.roomId);
     if (!room) return { left: false, roomDeleted: false };
 
-    const now = Date.now();
+    return await removePlayerAndCleanup(ctx, room, player);
+  },
+});
 
-    // Remove all data related to this player and delete their player record
-    await deletePlayerData(ctx, args.roomId, player._id);
-
-    const remaining = await ctx.db
+/**
+ * Mark a player as temporarily disconnected (e.g. pagehide on refresh or tab close)
+ * and schedule cleanup after DISCONNECT_GRACE_MS if they do not reconnect.
+ */
+export const markDisconnected = mutation({
+  args: {
+    roomId: v.id("rooms"),
+    sessionToken: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const session = await requireSession(ctx, args.sessionToken);
+    const player = await ctx.db
       .query("players")
-      .withIndex("by_roomId", (q) => q.eq("roomId", args.roomId))
-      .collect();
+      .withIndex("by_roomId_and_guestSessionId", (q) =>
+        q.eq("roomId", args.roomId).eq("guestSessionId", session._id),
+      )
+      .unique();
 
-    // If nobody is left in the room, delete all data related to it
-    if (remaining.length === 0) {
-      await deleteRoomCompletely(ctx, args.roomId);
-      return { left: true, roomDeleted: true };
-    }
+    if (!player) return { scheduled: false };
 
-    // If host left, promote another player (earliest joined)
-    if (player.isHost) {
-      const nextHost = remaining.slice().sort((a, b) => a.joinedAt - b.joinedAt)[0];
-      await ctx.db.patch(nextHost._id, { isHost: true, isReady: true });
-      await ctx.db.patch(args.roomId, {
-        hostPlayerId: nextHost._id,
-        lastActiveAt: now,
+    const disconnectedAt = Date.now();
+    await ctx.db.patch(player._id, {
+      connectionStatus: "disconnected",
+      disconnectedAt,
+    });
+
+    await ctx.scheduler.runAfter(
+      DISCONNECT_GRACE_MS,
+      internal.rooms.finalizeDisconnectLeave,
+      {
+        roomId: args.roomId,
+        playerId: player._id,
+        disconnectedAt,
+      },
+    );
+
+    return { scheduled: true };
+  },
+});
+
+/**
+ * Reconnect a player after page refresh, cancelling any pending disconnect leave.
+ */
+export const reconnectPlayer = mutation({
+  args: {
+    roomId: v.id("rooms"),
+    sessionToken: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const session = await requireSession(ctx, args.sessionToken);
+    const player = await ctx.db
+      .query("players")
+      .withIndex("by_roomId_and_guestSessionId", (q) =>
+        q.eq("roomId", args.roomId).eq("guestSessionId", session._id),
+      )
+      .unique();
+
+    if (!player) return { reconnected: false };
+
+    if (player.connectionStatus !== "connected" || player.disconnectedAt !== undefined) {
+      await ctx.db.patch(player._id, {
+        connectionStatus: "connected",
+        disconnectedAt: undefined,
       });
-    } else {
-      await ctx.db.patch(args.roomId, { lastActiveAt: now });
     }
 
-    // Handle mid-game departure
-    if (room.status === "in-game" && room.currentRoundId) {
-      const round = await ctx.db.get(room.currentRoundId);
-      if (round && round.phase !== "results") {
-        const remainingImposters = round.imposterIds.filter(
-          (id) => id !== player._id,
-        );
+    return { reconnected: true };
+  },
+});
 
-        // If fewer than 3 players remain (e.g. 3 players and 1 left) or no imposter remains:
-        // stop the round immediately with NO change in scores
-        if (remaining.length < 3 || remainingImposters.length === 0) {
-          await deleteRoundData(ctx, round._id);
-          await ctx.db.patch(args.roomId, {
-            status: "lobby",
-            currentRoundId: undefined,
-            lastActiveAt: now,
-          });
-          await ctx.db.insert("chatMessages", {
-            roomId: args.roomId,
-            senderName: "Game",
-            message: `${player.nickname} left the game. Round stopped — scores unchanged.`,
-            isSystem: true,
-            createdAt: now,
-          });
-        } else {
-          // 3+ players and at least 1 imposter remain: adjust round state cleanly
-          const leavingTurnIdx = round.turnOrder.indexOf(player._id);
-          const newTurnOrder = round.turnOrder.filter((id) => id !== player._id);
-          let newTurnIndex = round.currentTurnIndex;
-          if (leavingTurnIdx !== -1 && leavingTurnIdx < round.currentTurnIndex) {
-            newTurnIndex = Math.max(0, newTurnIndex - 1);
-          }
-          newTurnIndex = Math.min(newTurnIndex, newTurnOrder.length);
-
-          const newTiedPlayerIds = round.tiedPlayerIds?.filter(
-            (id) => id !== player._id,
-          );
-
-          await ctx.db.patch(round._id, {
-            turnOrder: newTurnOrder,
-            currentTurnIndex: newTurnIndex,
-            imposterIds: remainingImposters,
-            tiedPlayerIds: newTiedPlayerIds,
-          });
-
-          // Auto-advance if the leaving player was the last blocker
-          if (round.phase === "role-reveal") {
-            const remainingRoles = await ctx.db
-              .query("privateRoles")
-              .withIndex("by_roundId_and_playerId", (q) => q.eq("roundId", round._id))
-              .collect();
-            if (remainingRoles.length > 0 && remainingRoles.every((r) => r.hasRevealed)) {
-              await ctx.db.patch(round._id, {
-                phase: "clue-round",
-                phaseStartedAt: now,
-              });
-            }
-          } else if (round.phase === "clue-round") {
-            if (newTurnIndex >= newTurnOrder.length) {
-              await ctx.db.patch(round._id, {
-                phase: "discussion",
-                phaseStartedAt: now,
-              });
-            }
-          }
-        }
-      }
+/**
+ * Internal scheduled job: removes player only if they are still disconnected
+ * from the exact same disconnect event (i.e. tab was closed, not refreshed).
+ */
+export const finalizeDisconnectLeave = internalMutation({
+  args: {
+    roomId: v.id("rooms"),
+    playerId: v.id("players"),
+    disconnectedAt: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const player = await ctx.db.get(args.playerId);
+    if (
+      !player ||
+      player.connectionStatus !== "disconnected" ||
+      player.disconnectedAt !== args.disconnectedAt
+    ) {
+      return;
     }
 
-    return { left: true, roomDeleted: false };
+    const room = await ctx.db.get(args.roomId);
+    if (!room) return;
+
+    await removePlayerAndCleanup(ctx, room, player);
   },
 });

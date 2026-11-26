@@ -141,11 +141,12 @@ export interface RoundResult {
 // ─── Game Settings ─────────────────────────────────────────────────────────
 
 export interface GameSettings {
-  imposterCount: number;      // 1 by default; ≥1 and < floor(players/2)
+  imposterCount: number;        // 1 by default; ≥1 and < floor(players/2)
   wordPackId: string;
-  wordPackIds?: string[];     // multiple selected word packs
-  discussionSeconds: number;  // 0 = no timer
-  revealTimeout: boolean;     // whether host can skip reveal
+  wordPackIds?: string[];       // multiple selected word packs
+  customWordPool?: WordEntry[]; // optional client-side custom/uploaded word entries for offline play
+  discussionSeconds: number;    // 0 = no timer
+  revealTimeout: boolean;       // whether host can skip reveal
 }
 
 // ─── Full Game State ───────────────────────────────────────────────────────

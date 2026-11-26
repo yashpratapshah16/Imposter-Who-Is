@@ -1,12 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useQuery } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import { getOrCreateGuestToken } from "@/lib/client/session";
+import type { WordEntry } from "@/lib/game-core/types";
 import { useOfflineGame } from "@/lib/offline/engine";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NavBack } from "@/components/layout/NavBack";
 import { GameCard } from "@/components/game/GameCard";
-import { Plus, X, ChevronDown, ChevronUp, Check } from "lucide-react";
+import { Plus, X, ChevronDown, ChevronUp, Check, Sparkles } from "lucide-react";
 
 export const WORD_PACKS = [
   { id: "daily-life", label: "Daily Life 🏠", description: "Food, home, chores" },
@@ -28,6 +33,8 @@ export function LobbyView() {
   const [selectedPacks, setSelectedPacks] = useState<string[]>(["daily-life"]);
   const [imposterCount, setImposterCount] = useState(1);
   const [showSettings, setShowSettings] = useState(false);
+  const packPoolRef = useRef<Record<string, WordEntry[]>>({});
+  const hasConvex = Boolean(process.env.NEXT_PUBLIC_CONVEX_URL);
 
   function updatePlayerName(idx: number, newName: string) {
     setPlayerList((prev) => {
@@ -64,10 +71,14 @@ export function LobbyView() {
     const sanitizedNames = playerList.map(
       (name, i) => name.trim() || `Player ${i + 1}`,
     );
+    const customWordPool = selectedPacks.flatMap(
+      (id) => packPoolRef.current[id] ?? [],
+    );
     setPlayers(sanitizedNames);
     updateSettings({
       wordPackId: selectedPacks[0] ?? "daily-life",
       wordPackIds: selectedPacks,
+      customWordPool,
       imposterCount,
     });
     startRound();
@@ -181,6 +192,14 @@ export function LobbyView() {
             );
           })}
         </div>
+
+        {hasConvex && (
+          <OfflineConvexPacks
+            selectedPacks={selectedPacks}
+            togglePack={togglePack}
+            packPoolRef={packPoolRef}
+          />
+        )}
       </section>
 
       {/* Settings */}
@@ -254,5 +273,159 @@ export function LobbyView() {
         )}
       </div>
     </>
+  );
+}
+
+interface OfflineConvexPacksProps {
+  selectedPacks: string[];
+  togglePack: (packId: string) => void;
+  packPoolRef: React.MutableRefObject<Record<string, WordEntry[]>>;
+}
+
+function OfflineConvexPacks({
+  selectedPacks,
+  togglePack,
+  packPoolRef,
+}: OfflineConvexPacksProps) {
+  const [sessionToken] = useState<string>(() => {
+    if (typeof window !== "undefined") {
+      return getOrCreateGuestToken();
+    }
+    return "";
+  });
+
+  const customPacks = useQuery(
+    api.wordPacks.listMyCustomPacks,
+    sessionToken ? { sessionToken } : "skip",
+  );
+  const uploadedPacks = useQuery(api.wordPacks.listUploadedPacksWithEntries, {});
+
+  useEffect(() => {
+    if (customPacks) {
+      for (const pack of customPacks) {
+        const key = `custom:${pack._id}`;
+        packPoolRef.current[key] = pack.entries.map((entry, idx) => ({
+          id: `custom-${pack._id}-${idx}`,
+          answer: entry.answer,
+          hintWord: entry.hintWord,
+          aliases: entry.aliases,
+          category: "custom",
+          difficulty: "medium",
+          locale: "en-IN",
+          reviewStatus: "approved",
+        }));
+      }
+    }
+
+    if (uploadedPacks) {
+      for (const pack of uploadedPacks) {
+        const key = `uploaded:${pack.slug}`;
+        packPoolRef.current[key] = pack.entries.map((entry, idx) => ({
+          id: `uploaded-${pack.slug}-${idx}`,
+          answer: entry.answer,
+          hintWord: entry.hintWord,
+          aliases: entry.aliases,
+          category: "custom",
+          difficulty:
+            entry.difficulty === "medium" || entry.difficulty === "hard"
+              ? entry.difficulty
+              : "easy",
+          locale: "en-IN",
+          reviewStatus: "approved",
+        }));
+      }
+    }
+  }, [customPacks, uploadedPacks, packPoolRef]);
+
+  return (
+    <div className="mt-4">
+      <div className="flex items-center justify-between mb-2">
+        <span className="text-xs font-semibold tracking-widest uppercase text-muted-foreground flex items-center gap-1.5">
+          <Sparkles className="h-3.5 w-3.5 text-game-accent" />
+          Custom &amp; Extra Packs
+        </span>
+        <Link
+          href="/packs"
+          className="text-xs font-semibold text-game-accent hover:underline"
+        >
+          + Create / Manage
+        </Link>
+      </div>
+
+      {(customPacks && customPacks.length > 0) || (uploadedPacks && uploadedPacks.length > 0) ? (
+        <div className="grid grid-cols-2 gap-2">
+          {uploadedPacks?.map((pack) => {
+            const packKey = `uploaded:${pack.slug}`;
+            const isSelected = selectedPacks.includes(packKey);
+            return (
+              <button
+                key={pack._id}
+                onClick={() => togglePack(packKey)}
+                className={`flex flex-col items-start p-3 rounded-xl border text-left transition-all ${
+                  isSelected
+                    ? "border-game-accent bg-game-accent/15 text-foreground shadow-xs ring-1 ring-game-accent/30"
+                    : "border-border bg-card text-muted-foreground hover:border-border/80 hover:bg-card/80"
+                }`}
+              >
+                <div className="flex items-center justify-between w-full">
+                  <span className="text-sm font-semibold truncate">{pack.name}</span>
+                  <div
+                    className={`w-4 h-4 rounded-md border flex items-center justify-center transition-colors shrink-0 ${
+                      isSelected
+                        ? "bg-game-accent border-game-accent text-game-accent-fg"
+                        : "border-muted-foreground/30"
+                    }`}
+                  >
+                    {isSelected && <Check className="h-3 w-3 stroke-[3]" />}
+                  </div>
+                </div>
+                <span className="text-xs mt-1 opacity-70">
+                  {pack.description || `${pack.entries.length} words`}
+                </span>
+              </button>
+            );
+          })}
+
+          {customPacks?.map((pack) => {
+            const packKey = `custom:${pack._id}`;
+            const isSelected = selectedPacks.includes(packKey);
+            return (
+              <button
+                key={pack._id}
+                onClick={() => togglePack(packKey)}
+                className={`flex flex-col items-start p-3 rounded-xl border text-left transition-all ${
+                  isSelected
+                    ? "border-game-accent bg-game-accent/15 text-foreground shadow-xs ring-1 ring-game-accent/30"
+                    : "border-border bg-card text-muted-foreground hover:border-border/80 hover:bg-card/80"
+                }`}
+              >
+                <div className="flex items-center justify-between w-full">
+                  <span className="text-sm font-semibold truncate">{pack.name}</span>
+                  <div
+                    className={`w-4 h-4 rounded-md border flex items-center justify-center transition-colors shrink-0 ${
+                      isSelected
+                        ? "bg-game-accent border-game-accent text-game-accent-fg"
+                        : "border-muted-foreground/30"
+                    }`}
+                  >
+                    {isSelected && <Check className="h-3 w-3 stroke-[3]" />}
+                  </div>
+                </div>
+                <span className="text-xs mt-1 opacity-70">
+                  {pack.entries.length} custom words
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <Link
+          href="/packs"
+          className="block p-3 rounded-xl border border-dashed border-border text-center text-xs text-muted-foreground hover:border-game-accent/50 hover:text-foreground transition-colors"
+        >
+          No custom packs yet — tap to create your own word pack!
+        </Link>
+      )}
+    </div>
   );
 }

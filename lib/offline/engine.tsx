@@ -27,6 +27,24 @@ import { getSampleWordsByPacks } from "@/lib/offline/sampleWords";
 
 // ─── Initial State ──────────────────────────────────────────────────────────
 
+function buildOfflinePool(settings: GameSettings): WordEntry[] {
+  const packIds =
+    settings.wordPackIds && settings.wordPackIds.length > 0
+      ? settings.wordPackIds
+      : [settings.wordPackId];
+
+  const officialIds = packIds.filter(
+    (id) => !id.startsWith("custom:") && !id.startsWith("uploaded:"),
+  );
+
+  const pool: WordEntry[] = [
+    ...(officialIds.length > 0 ? getSampleWordsByPacks(officialIds) : []),
+    ...(settings.customWordPool ?? []),
+  ];
+
+  return pool.length > 0 ? pool : getSampleWordsByPacks(["daily-life"]);
+}
+
 function makeInitialState(settings: GameSettings): GameState {
   return {
     phase: "lobby",
@@ -96,11 +114,8 @@ function reducer(state: GameState, action: Action): GameState {
       case "START_ROUND": {
         validatePlayerCount(state.players, state.settings);
 
-        // Select word from configured packs
-        const packIds = state.settings.wordPackIds && state.settings.wordPackIds.length > 0
-          ? state.settings.wordPackIds
-          : [state.settings.wordPackId];
-        const pool = getSampleWordsByPacks(packIds);
+        // Select word from configured official + custom/uploaded packs
+        const pool = buildOfflinePool(state.settings);
         const wordEntry = selectWord(pool);
 
         // Assign roles
@@ -213,10 +228,7 @@ function reducer(state: GameState, action: Action): GameState {
       case "PLAY_AGAIN": {
         // Start a new round keeping scores, returning to role-reveal
         const nextState = transitionTo(state, "role-reveal");
-        const packIds = state.settings.wordPackIds && state.settings.wordPackIds.length > 0
-          ? state.settings.wordPackIds
-          : [state.settings.wordPackId];
-        const pool = getSampleWordsByPacks(packIds);
+        const pool = buildOfflinePool(state.settings);
         const wordEntry = selectWord(pool);
         const assignedPlayers = assignRoles(
           state.players,

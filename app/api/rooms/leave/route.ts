@@ -19,7 +19,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false }, { status: 400 });
     }
 
-    await fetchMutation(api.rooms.leaveRoom, {
+    await fetchMutation(api.rooms.markDisconnected, {
       roomId: body.roomId as Id<"rooms">,
       sessionToken: body.sessionToken,
     });
