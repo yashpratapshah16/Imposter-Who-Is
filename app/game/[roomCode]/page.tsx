@@ -17,7 +17,6 @@ import { GameCard } from "@/components/game/GameCard";
 import { FlipRoleCard } from "@/components/game/FlipRoleCard";
 import {
   ShieldAlert,
-  Award,
   ArrowRight,
   Trophy,
   Loader2,

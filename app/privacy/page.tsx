@@ -33,26 +33,26 @@ export default function PrivacyPage() {
         <section>
           <h2 className="text-base font-bold text-foreground mb-1">Third-Party Services</h2>
           <p>
-            Online rooms use Convex (backend) and optionally LiveKit (audio/video).
-            Consult their respective privacy policies for details.
+            Online rooms use Convex for real-time state synchronization and
+            hosting infrastructure (such as Vercel). When all players leave a
+            room, room data, clues, votes, and chat messages are deleted.
           </p>
         </section>
 
         <section>
-          <h2 className="text-base font-bold text-foreground mb-1">Contact</h2>
+          <h2 className="text-base font-bold text-foreground mb-1">Local Storage &amp; Cookies</h2>
           <p>
-            For privacy questions, contact the developer via the{" "}
-            <Link href="/" className="text-foreground underline underline-offset-2">
-              project repository
-            </Link>
-            .
+            We store a random guest session token in your browser&rsquo;s local
+            storage and a same-site cookie solely to let you reconnect to an
+            active room or access your saved custom word packs.
           </p>
         </section>
       </div>
 
-      <p className="text-xs text-muted-foreground/60 mt-auto">
-        This is a placeholder privacy policy. A full policy will be provided before public launch.
-      </p>
+      <div className="flex gap-4 mt-auto text-xs text-muted-foreground/60">
+        <Link href="/terms" className="hover:text-muted-foreground transition-colors">Terms of Service</Link>
+        <Link href="/" className="hover:text-muted-foreground transition-colors">Home</Link>
+      </div>
     </div>
   );
 }

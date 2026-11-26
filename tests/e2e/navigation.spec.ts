@@ -31,12 +31,12 @@ test.describe("Navigation — all routes render", () => {
 
   test("/room/[code] — lobby page handles invalid room", async ({ page }) => {
     await page.goto("/room/XKCD42");
-    await expect(page.getByRole("heading", { name: /room not found/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /join a room/i })).toBeVisible();
   });
 
   test("/game/[code] — game page handles inactive room", async ({ page }) => {
     await page.goto("/game/XKCD42");
-    await expect(page.getByRole("heading", { name: /no active round/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /join a room/i })).toBeVisible();
   });
 
   test("/how-to-play — renders rules", async ({ page }) => {

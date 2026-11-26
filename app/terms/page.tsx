@@ -52,10 +52,6 @@ export default function TermsPage() {
         <Link href="/privacy" className="hover:text-muted-foreground transition-colors">Privacy Policy</Link>
         <Link href="/" className="hover:text-muted-foreground transition-colors">Home</Link>
       </div>
-
-      <p className="text-xs text-muted-foreground/60">
-        This is a placeholder terms of service. Full terms will be provided before public launch.
-      </p>
     </div>
   );
 }
