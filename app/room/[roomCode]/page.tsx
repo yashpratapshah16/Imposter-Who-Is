@@ -4,6 +4,7 @@ import { use, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { getOrCreateGuestToken } from "@/lib/client/session";
 import { getReadableErrorMessage } from "@/lib/client/errors";
 import { useLeaveOnTabClose } from "@/lib/client/useLeaveOnTabClose";
@@ -12,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { NavBack } from "@/components/layout/NavBack";
 import { PlayerList, type Player } from "@/components/game/PlayerList";
+import { RoomChat } from "@/components/game/RoomChat";
 import { GameCard } from "@/components/game/GameCard";
 import { WORD_PACKS } from "@/components/offline/LobbyView";
 import { Copy, Check, Share2, Users, Loader2, ArrowRight, LogOut } from "lucide-react";
@@ -36,6 +38,8 @@ export default function LobbyPage({ params }: LobbyPageProps) {
   const [isStarting, setIsStarting] = useState(false);
   const [isLeaving, setIsLeaving] = useState(false);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
+  const [kickTarget, setKickTarget] = useState<{ id: string; name: string } | null>(null);
+  const [isKicking, setIsKicking] = useState(false);
   const [joinNickname, setJoinNickname] = useState("");
   const [isJoining, setIsJoining] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
@@ -55,6 +59,7 @@ export default function LobbyPage({ params }: LobbyPageProps) {
   const startRoundMutation = useMutation(api.rounds.startRound);
   const updateSettingsMutation = useMutation(api.rooms.updateSettings);
   const leaveRoomMutation = useMutation(api.rooms.leaveRoom);
+  const kickPlayerMutation = useMutation(api.rooms.kickPlayer);
 
   // Redirect to join page if room does not exist (expired or deleted)
   useEffect(() => {
@@ -185,6 +190,24 @@ export default function LobbyPage({ params }: LobbyPageProps) {
       const msg = getReadableErrorMessage(err, "Failed to leave room.");
       toast.error(msg);
       setIsLeaving(false);
+    }
+  }
+
+  async function handleKickPlayer() {
+    if (!room || !kickTarget || isKicking) return;
+    try {
+      setIsKicking(true);
+      await kickPlayerMutation({
+        roomId: room.roomId,
+        sessionToken,
+        targetPlayerId: kickTarget.id as Id<"players">,
+      });
+      toast.success(`Removed ${kickTarget.name} from the room.`);
+      setKickTarget(null);
+    } catch (err: unknown) {
+      toast.error(getReadableErrorMessage(err, "Failed to remove player."));
+    } finally {
+      setIsKicking(false);
     }
   }
 
@@ -331,7 +354,8 @@ export default function LobbyPage({ params }: LobbyPageProps) {
   }));
 
   const readyCount = room.players.filter((p) => p.isReady).length;
-  const canStart = readyCount >= 3;
+  const allReady = room.players.length >= 3 && room.players.every((p) => p.isReady);
+  const canStart = allReady;
 
   return (
     <div className="flex flex-col min-h-dvh bg-background px-4 py-6 gap-5 max-w-lg mx-auto w-full">
@@ -357,6 +381,16 @@ export default function LobbyPage({ params }: LobbyPageProps) {
         isLoading={isLeaving}
         onConfirm={handleLeaveRoom}
         onCancel={() => setShowLeaveConfirm(false)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(kickTarget)}
+        title={`Remove ${kickTarget?.name ?? "player"}?`}
+        description="They will be removed from the room and their data for this lobby will be deleted."
+        confirmLabel="Remove Player"
+        isLoading={isKicking}
+        onConfirm={handleKickPlayer}
+        onCancel={() => setKickTarget(null)}
       />
 
       {/* Room code card */}
@@ -387,7 +421,11 @@ export default function LobbyPage({ params }: LobbyPageProps) {
             Players ({room.players.length}/10) — {readyCount} ready
           </h2>
         </div>
-        <PlayerList players={playersList} />
+        <PlayerList
+          players={playersList}
+          canKick={isHost}
+          onKick={(id, name) => setKickTarget({ id, name })}
+        />
       </section>
 
       {/* Settings */}
@@ -502,6 +540,13 @@ export default function LobbyPage({ params }: LobbyPageProps) {
         </div>
       </GameCard>
 
+      {/* Lobby Chat (available while readying up) */}
+      <RoomChat
+        roomId={room.roomId}
+        sessionToken={sessionToken}
+        title="Lobby Chat"
+      />
+
       {/* Bottom Actions */}
       <div className="mt-auto pt-4 flex flex-col gap-3">
         {!isHost && (
@@ -539,7 +584,9 @@ export default function LobbyPage({ params }: LobbyPageProps) {
             </Button>
             {!canStart && (
               <p className="text-xs text-center text-muted-foreground">
-                Need at least 3 players to start
+                {room.players.length < 3
+                  ? "Need at least 3 players to start"
+                  : `Waiting for all players to be ready (${readyCount}/${room.players.length})`}
               </p>
             )}
           </>

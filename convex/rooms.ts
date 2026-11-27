@@ -628,6 +628,53 @@ export const leaveRoom = mutation({
 });
 
 /**
+ * Host removes (kicks) a player from the lobby and deletes their data.
+ */
+export const kickPlayer = mutation({
+  args: {
+    roomId: v.id("rooms"),
+    sessionToken: v.string(),
+    targetPlayerId: v.id("players"),
+  },
+  handler: async (ctx, args) => {
+    const session = await requireSession(ctx, args.sessionToken);
+    const caller = await ctx.db
+      .query("players")
+      .withIndex("by_roomId_and_guestSessionId", (q) =>
+        q.eq("roomId", args.roomId).eq("guestSessionId", session._id),
+      )
+      .unique();
+
+    if (!caller || !caller.isHost) {
+      throw new Error("Only the host can remove players.");
+    }
+
+    if (caller._id === args.targetPlayerId) {
+      throw new Error("You cannot remove yourself. Use Leave Room instead.");
+    }
+
+    const target = await ctx.db.get(args.targetPlayerId);
+    if (!target || target.roomId !== args.roomId) {
+      throw new Error("Player not found in this room.");
+    }
+
+    await deletePlayerData(ctx, args.roomId, target._id);
+
+    const now = Date.now();
+    await ctx.db.patch(args.roomId, { lastActiveAt: now });
+    await ctx.db.insert("chatMessages", {
+      roomId: args.roomId,
+      senderName: "Game",
+      message: `${target.nickname} was removed from the room by the host.`,
+      isSystem: true,
+      createdAt: now,
+    });
+
+    return { kicked: true };
+  },
+});
+
+/**
  * Mark a player as temporarily disconnected (e.g. pagehide on refresh or tab close)
  * and schedule cleanup after DISCONNECT_GRACE_MS if they do not reconnect.
  */

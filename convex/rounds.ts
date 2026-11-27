@@ -51,6 +51,13 @@ export const startRound = mutation({
       throw new Error(`Need at least 3 players to start (currently ${players.length}).`);
     }
 
+    if (room.status === "lobby" && players.some((p) => !p.isReady)) {
+      const notReadyCount = players.filter((p) => !p.isReady).length;
+      throw new Error(
+        `All players must be ready before starting (${notReadyCount} not ready).`,
+      );
+    }
+
     // 1. Pick random word from selected official + custom + uploaded packs
     const packIds = room.settings.wordPackIds.length > 0
       ? room.settings.wordPackIds

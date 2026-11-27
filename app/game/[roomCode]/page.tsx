@@ -15,14 +15,13 @@ import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { GameCard } from "@/components/game/GameCard";
 import { FlipRoleCard } from "@/components/game/FlipRoleCard";
+import { RoomChat } from "@/components/game/RoomChat";
 import {
   ShieldAlert,
   ArrowRight,
   Trophy,
   Loader2,
   RefreshCw,
-  Send,
-  MessageSquare,
   LogOut,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -75,11 +74,6 @@ export default function GamePage({ params }: GamePageProps) {
     roundId ? { roundId } : "skip",
   );
 
-  const messages = useQuery(
-    api.chat.getMessages,
-    room?.roomId ? { roomId: room.roomId } : "skip",
-  );
-
   // Mutations
   const markRoleRevealed = useMutation(api.rounds.markRoleRevealed);
   const advanceToClueRound = useMutation(api.rounds.advanceToClueRound);
@@ -92,7 +86,6 @@ export default function GamePage({ params }: GamePageProps) {
   const advanceToResults = useMutation(api.rounds.advanceToResults);
   const submitImposterGuess = useMutation(api.rounds.submitImposterGuess);
   const startNextRound = useMutation(api.rounds.startRound);
-  const sendChatMessage = useMutation(api.chat.sendMessage);
   const leaveRoomMutation = useMutation(api.rooms.leaveRoom);
 
   // Local state
@@ -103,7 +96,6 @@ export default function GamePage({ params }: GamePageProps) {
   const [clueError, setClueError] = useState<string | null>(null);
   const [selectedSuspect, setSelectedSuspect] = useState<Id<"players"> | null>(null);
   const [imposterGuessText, setImposterGuessText] = useState("");
-  const [chatInput, setChatInput] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLeaving, setIsLeaving] = useState(false);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
@@ -285,21 +277,6 @@ export default function GamePage({ params }: GamePageProps) {
       toast.error(getReadableErrorMessage(err, "Failed to submit guess."));
     } finally {
       setIsSubmitting(false);
-    }
-  }
-
-  async function handleSendChat() {
-    const trimmed = chatInput.trim();
-    if (!trimmed || !room) return;
-    try {
-      await sendChatMessage({
-        roomId: room.roomId,
-        sessionToken,
-        message: trimmed,
-      });
-      setChatInput("");
-    } catch (err: unknown) {
-      toast.error(getReadableErrorMessage(err, "Could not send message."));
     }
   }
 
@@ -532,45 +509,7 @@ export default function GamePage({ params }: GamePageProps) {
           </div>
 
           {/* Realtime Chat Widget */}
-          <GameCard className="flex flex-col gap-3 p-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-muted-foreground uppercase">
-              <MessageSquare className="h-4 w-4" /> Live Room Chat
-            </div>
-            <div className="h-32 overflow-y-auto flex flex-col gap-1.5 p-2 bg-muted/40 rounded-xl text-xs">
-              {messages && messages.length > 0 ? (
-                messages.map((m) => (
-                  <div
-                    key={m._id}
-                    className={`flex gap-1.5 ${m.isSystem ? "text-game-warning font-semibold" : ""}`}
-                  >
-                    <span className={m.isSystem ? "text-game-warning font-bold" : "font-bold text-foreground"}>
-                      {m.senderName}:
-                    </span>
-                    <span className={m.isSystem ? "text-game-warning" : "text-muted-foreground"}>
-                      {m.message}
-                    </span>
-                  </div>
-                ))
-              ) : (
-                <span className="text-muted-foreground text-center my-auto">
-                  Type below to chat with players…
-                </span>
-              )}
-            </div>
-            <div className="flex gap-2">
-              <Input
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && handleSendChat()}
-                placeholder="Say something…"
-                className="h-10 text-xs"
-                maxLength={150}
-              />
-              <Button size="icon" onClick={handleSendChat} disabled={!chatInput.trim()} className="h-10 w-10 shrink-0">
-                <Send className="h-4 w-4" />
-              </Button>
-            </div>
-          </GameCard>
+          <RoomChat roomId={room.roomId} sessionToken={sessionToken} />
 
           {isHost && (
             <div className="mt-auto pt-4 flex flex-col gap-2">
